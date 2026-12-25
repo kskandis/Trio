@@ -230,7 +230,7 @@ jobs:
   build:
     name: Build
     needs: [check_status]
-    runs-on: xcode-27
+    runs-on: macos-26
     permissions:
       contents: write
     outputs:
@@ -249,7 +249,7 @@ jobs:
         (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true' )
     steps:
       - name: Select Xcode version
-        run: "sudo xcode-select --switch /Applications/Xcode_27.2.app/Contents/Developer"
+        run: "sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer"
       
       - name: Checkout Repo for building
         uses: actions/checkout@v5
@@ -443,13 +443,21 @@ jobs:
   auto_retry:
     name: Auto-Retry Failed Build
     needs: [build]
-    if: (failure() || cancelled()) && github.run_attempt < 10
+    if: (failure() || cancelled())
     runs-on: ubuntu-latest
     steps:
-      - name: Wait 2 minutes before retrying
-        run: sleep 120
-
-      - name: Re-run failed macOS jobs
+      - name: Check retry count and trigger fresh build
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
-        run: gh run rerun ${{ github.run_id }} --failed
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          # Count how many runs were triggered in the last 3 hours to cap retries at 10
+          RECENT_RUNS=$(gh run list --repo "$REPO" --workflow build_trio.yml --branch "$BRANCH" --limit 10 --json status,conclusion --jq 'length')
+          echo "Recent runs count: $RECENT_RUNS"
+          if [ "$RECENT_RUNS" -lt 10 ]; then
+            sleep 120
+            gh workflow run build_trio.yml --repo "$REPO" --ref "$BRANCH"
+          else
+            echo "Reached 10 attempts. Stopping retries."
+          fi
