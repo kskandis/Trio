@@ -439,3 +439,19 @@ jobs:
         uses: ./.github/actions/explain-missing-runner
         with:
           token: ${{ secrets.GH_PAT }}
+
+  auto_retry:
+    name: Auto-Retry Failed Build
+    needs: [build]
+    if: failure() && github.run_attempt < 10
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Wait 2 minutes before retrying
+        run: sleep 120
+
+      - name: Re-run failed macOS jobs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh run rerun ${{ github.run_id }} --failed
