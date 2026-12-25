@@ -439,25 +439,32 @@ jobs:
         uses: ./.github/actions/explain-missing-runner
         with:
           token: ${{ secrets.GH_PAT }}
-  
+
   auto_retry:
     name: Auto-Retry Failed Build
     needs: [build]
-    if: (failure() || cancelled())
+    if: always() && needs.build.result != 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Check retry count and trigger fresh build
+      - name: Re-enable workflow and trigger fresh build
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.ref_name }}
         run: |
-          # Count how many runs were triggered in the last 3 hours to cap retries at 10
-          RECENT_RUNS=$(gh run list --repo "$REPO" --workflow build_trio.yml --branch "$BRANCH" --limit 10 --json status,conclusion --jq 'length')
-          echo "Recent runs count: $RECENT_RUNS"
+          # Re-enable in case GitHub auto-disabled the workflow
+          gh workflow enable build_trio.yml --repo "$REPO" || true
+
+          # Count ONLY runs created in the last 3 hours (10800 seconds)
+          CUTOFF=$(date -u -d '3 hours ago' '+%Y-%m-%dT%H:%M:%SZ')
+          RECENT_RUNS=$(gh run list --repo "$REPO" --workflow build_trio.yml --branch "$BRANCH" --created ">=$CUTOFF" --limit 15 --json databaseId --jq 'length')
+          echo "Runs in last 3 hours: $RECENT_RUNS"
+
           if [ "$RECENT_RUNS" -lt 10 ]; then
+            echo "Waiting 2 minutes before triggering attempt $((RECENT_RUNS + 1))..."
             sleep 120
             gh workflow run build_trio.yml --repo "$REPO" --ref "$BRANCH"
           else
-            echo "Reached 10 attempts. Stopping retries."
+            echo "Reached 10 attempts in the last 3 hours. Stopping retries."
           fi
+  
